@@ -1,5 +1,6 @@
 import { Hono } from 'hono'
 import { generateText } from 'ai'
+import { createOpenAI } from '@ai-sdk/openai'
 import { getSupabaseClient, getSupabaseConfig } from './lib/supabase.js'
 
 const app = new Hono()
@@ -84,16 +85,21 @@ app.post('/telegram/webhook', async (c) => {
     method = 'sendMessage'
 
     const question = message.text.trim()
-    const gatewayKey = env?.AI_GATEWAY_API_KEY
-    if (!gatewayKey) {
+    const openRouterKey = env?.OPENROUTER_API_KEY
+    if (!openRouterKey) {
       payload = {
         chat_id: message.chat.id,
-        text: 'I’m not connected to Vercel AI Gateway yet. Add AI_GATEWAY_API_KEY to the server environment, then try again.',
+        text: 'I’m not connected to OpenRouter yet. Add OPENROUTER_API_KEY to the server environment, then try again.',
       }
     } else {
       try {
+        const openRouter = createOpenAI({
+          apiKey: openRouterKey,
+          baseURL: 'https://openrouter.ai/api/v1',
+          headers: { 'X-Title': 'Personal Assistant' },
+        })
         const { text } = await generateText({
-          model: env?.AI_GATEWAY_MODEL?.trim() || 'openai/gpt-5.4-nano',
+          model: openRouter.chat(env?.OPENROUTER_MODEL?.trim() || 'openrouter/free'),
           instructions: 'You are Personal Assistant, a helpful Telegram assistant. Answer the user directly in clear, concise language. Do not repeat their question as the answer. If you are unsure, say so.',
           prompt: question,
           maxOutputTokens: 500,
