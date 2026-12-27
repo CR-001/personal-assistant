@@ -1,4 +1,5 @@
 import { Hono } from 'hono'
+import process from 'node:process'
 
 const app = new Hono()
 
@@ -8,6 +9,55 @@ app.get('/', (c) => {
 
 app.get('/marco', (c) => {
   return c.text('polo')
+})
+
+app.post('/telegram/webhook', async (c) => {
+  const token = process.env.TELEGRAM_BOT_TOKEN
+  const webhookSecret = process.env.TELEGRAM_WEBHOOK_SECRET
+
+  if (!token || !webhookSecret) {
+    console.error('Telegram webhook environment variables are not configured')
+    return c.json({ ok: false }, 500)
+  }
+
+  if (c.req.header('X-Telegram-Bot-Api-Secret-Token') !== webhookSecret) {
+    return c.json({ ok: false }, 401)
+  }
+
+  let update: {
+    message?: {
+      message_id?: number
+      chat?: { id?: number }
+    }
+  }
+
+  try {
+    update = await c.req.json()
+  } catch {
+    return c.json({ ok: false, error: 'Invalid JSON' }, 400)
+  }
+
+  const message = update.message
+  if (message?.chat?.id === undefined || message.message_id === undefined) {
+    return c.json({ ok: true })
+  }
+
+  const telegramResponse = await fetch(`https://api.telegram.org/bot${token}/copyMessage`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      chat_id: message.chat.id,
+      from_chat_id: message.chat.id,
+      message_id: message.message_id,
+    }),
+  })
+
+  if (!telegramResponse.ok) {
+    console.error('Telegram sendMessage failed', telegramResponse.status)
+    return c.json({ ok: false }, 502)
+  }
+
+  return c.json({ ok: true })
 })
 
 export default app
