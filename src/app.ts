@@ -1,5 +1,4 @@
 import { Hono } from 'hono'
-import process from 'node:process'
 
 const app = new Hono()
 
@@ -12,8 +11,11 @@ app.get('/marco', (c) => {
 })
 
 app.post('/telegram/webhook', async (c) => {
-  const token = process.env.TELEGRAM_BOT_TOKEN
-  const webhookSecret = process.env.TELEGRAM_WEBHOOK_SECRET
+  const env = (globalThis as typeof globalThis & {
+    process?: { env?: Record<string, string | undefined> }
+  }).process?.env
+  const token = env?.TELEGRAM_BOT_TOKEN
+  const webhookSecret = env?.TELEGRAM_WEBHOOK_SECRET
 
   if (!token || !webhookSecret) {
     console.error('Telegram webhook environment variables are not configured')

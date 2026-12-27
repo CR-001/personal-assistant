@@ -2,7 +2,6 @@
   "compilerOptions": {
     "target": "ESNext",
     "module": "NodeNext",
-    "types": ["node"],
     "strict": true,
     "verbatimModuleSyntax": true,
     "skipLibCheck": true,
