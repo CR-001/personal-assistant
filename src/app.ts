@@ -1,4 +1,6 @@
 import { Hono } from 'hono'
+import { generateText } from 'ai'
+import { getSupabaseClient, getSupabaseConfig } from './lib/supabase.js'
 
 const app = new Hono()
 
@@ -8,6 +10,29 @@ app.get('/', (c) => {
 
 app.get('/marco', (c) => {
   return c.text('polo')
+})
+
+app.get('/health/supabase', async (c) => {
+  try {
+    const { url, publishableKey } = getSupabaseConfig()
+    getSupabaseClient()
+    const response = await fetch(`${url.replace(/\/$/, '')}/auth/v1/health`, {
+      headers: {
+        apikey: publishableKey,
+      },
+      signal: AbortSignal.timeout(5000),
+    })
+
+    if (!response.ok) {
+      console.error('Supabase health check failed', response.status)
+      return c.json({ ok: false, error: 'Supabase is unavailable' }, 503)
+    }
+
+    return c.json({ ok: true, supabase: 'reachable' })
+  } catch (error) {
+    console.error('Supabase health check failed', error)
+    return c.json({ ok: false, error: 'Supabase is unavailable' }, 503)
+  }
 })
 
 app.post('/telegram/webhook', async (c) => {
@@ -45,14 +70,49 @@ app.post('/telegram/webhook', async (c) => {
     return c.json({ ok: true })
   }
 
-  const method = message.text === undefined ? 'copyMessage' : 'sendMessage'
-  const payload = message.text === undefined
-    ? {
+  let method: 'copyMessage' | 'sendMessage'
+  let payload: Record<string, unknown>
+
+  if (message.text === undefined) {
+    method = 'copyMessage'
+    payload = {
+      chat_id: message.chat.id,
+      from_chat_id: message.chat.id,
+      message_id: message.message_id,
+    }
+  } else {
+    method = 'sendMessage'
+
+    const question = message.text.trim()
+    const gatewayKey = env?.AI_GATEWAY_API_KEY
+    if (!gatewayKey) {
+      payload = {
         chat_id: message.chat.id,
-        from_chat_id: message.chat.id,
-        message_id: message.message_id,
+        text: 'I’m not connected to Vercel AI Gateway yet. Add AI_GATEWAY_API_KEY to the server environment, then try again.',
       }
-    : { chat_id: message.chat.id, text: message.text }
+    } else {
+      try {
+        const { text } = await generateText({
+          model: env?.AI_GATEWAY_MODEL?.trim() || 'openai/gpt-5.4-nano',
+          instructions: 'You are Personal Assistant, a helpful Telegram assistant. Answer the user directly in clear, concise language. Do not repeat their question as the answer. If you are unsure, say so.',
+          prompt: question,
+          maxOutputTokens: 500,
+          abortSignal: AbortSignal.timeout(20000),
+        })
+
+        payload = {
+          chat_id: message.chat.id,
+          text: text.trim().slice(0, 4000) || 'I could not come up with an answer. Please try asking another way.',
+        }
+      } catch (error) {
+        console.error('AI reply generation failed', error)
+        payload = {
+          chat_id: message.chat.id,
+          text: 'I hit a problem while preparing that answer. Please try again in a moment.',
+        }
+      }
+    }
+  }
 
   const telegramResponse = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
     method: 'POST',
