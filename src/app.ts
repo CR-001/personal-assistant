@@ -30,6 +30,7 @@ app.post('/telegram/webhook', async (c) => {
     message?: {
       message_id?: number
       chat?: { id?: number }
+      text?: string
     }
   }
 
@@ -44,14 +45,19 @@ app.post('/telegram/webhook', async (c) => {
     return c.json({ ok: true })
   }
 
-  const telegramResponse = await fetch(`https://api.telegram.org/bot${token}/copyMessage`, {
+  const method = message.text === undefined ? 'copyMessage' : 'sendMessage'
+  const payload = message.text === undefined
+    ? {
+        chat_id: message.chat.id,
+        from_chat_id: message.chat.id,
+        message_id: message.message_id,
+      }
+    : { chat_id: message.chat.id, text: message.text }
+
+  const telegramResponse = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      chat_id: message.chat.id,
-      from_chat_id: message.chat.id,
-      message_id: message.message_id,
-    }),
+    body: JSON.stringify(payload),
   })
 
   if (!telegramResponse.ok) {
