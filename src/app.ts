@@ -1,6 +1,8 @@
 import { Hono } from 'hono'
 import { generateText } from 'ai'
 import { createOpenAI } from '@ai-sdk/openai'
+import { runs, tasks } from '@trigger.dev/sdk'
+import type { testAiResponse } from './trigger/test-ai-response.js'
 import { getSupabaseClient, getSupabaseConfig } from './lib/supabase.js'
 
 const app = new Hono()
@@ -11,6 +13,39 @@ app.get('/', (c) => {
 
 app.get('/marco', (c) => {
   return c.text('polo')
+})
+
+// Temporary test endpoint — publicly accessible. Will be removed later.
+// Triggers an AI SDK task through Trigger.dev and returns its generated text.
+app.get('/test/ai', async (c) => {
+  const env = (globalThis as typeof globalThis & {
+    process?: { env?: Record<string, string | undefined> }
+  }).process?.env
+  if (!env?.TRIGGER_SECRET_KEY) {
+    return c.json(
+      { ok: false, error: 'TRIGGER_SECRET_KEY not configured' },
+      503
+    )
+  }
+
+  try {
+    const handle = await tasks.trigger<typeof testAiResponse>(
+      'test-ai-response',
+      undefined
+    )
+    const run = await runs.poll(handle, { pollIntervalMs: 500 })
+
+    if (!run.isSuccess || !run.output) {
+      console.error('Trigger.dev AI test task failed', run.error)
+      return c.json({ ok: false, error: 'AI task failed' }, 502)
+    }
+
+    c.header('Cache-Control', 'no-store')
+    return c.json({ ok: true, text: run.output.text })
+  } catch (error) {
+    console.error('Trigger.dev AI test request failed', error)
+    return c.json({ ok: false, error: 'AI task could not be completed' }, 502)
+  }
 })
 
 app.get('/health/supabase', async (c) => {
