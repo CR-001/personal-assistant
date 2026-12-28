@@ -4,6 +4,11 @@ import { createOpenAI } from '@ai-sdk/openai'
 import { runs, tasks } from '@trigger.dev/sdk'
 import type { testAiResponse } from './trigger/test-ai-response.js'
 import { getSupabaseClient, getSupabaseConfig } from './lib/supabase.js'
+import {
+  getConversationHistory,
+  rememberAssistantMessage,
+  rememberUserMessage,
+} from './lib/conversation-memory.js'
 
 const app = new Hono()
 
@@ -107,7 +112,7 @@ app.post('/telegram/webhook', async (c) => {
   }
 
   let method: 'copyMessage' | 'sendMessage'
-  let payload: Record<string, unknown>
+  let payload: Record<string, unknown> = { chat_id: message.chat.id }
 
   if (message.text === undefined) {
     method = 'copyMessage'
@@ -127,29 +132,50 @@ app.post('/telegram/webhook', async (c) => {
         text: 'I’m not connected to OpenRouter yet. Add OPENROUTER_API_KEY to the server environment, then try again.',
       }
     } else {
+      let history: Awaited<ReturnType<typeof getConversationHistory>> | undefined
       try {
-        const openRouter = createOpenAI({
-          apiKey: openRouterKey,
-          baseURL: 'https://openrouter.ai/api/v1',
-          headers: { 'X-Title': 'Personal Assistant' },
-        })
-        const { text } = await generateText({
-          model: openRouter.chat(env?.OPENROUTER_MODEL?.trim() || 'openrouter/free'),
-          instructions: 'You are Personal Assistant, a helpful Telegram assistant. Answer the user directly in clear, concise language. Do not repeat their question as the answer. If you are unsure, say so.',
-          prompt: question,
-          maxOutputTokens: 500,
-          abortSignal: AbortSignal.timeout(20000),
-        })
-
-        payload = {
-          chat_id: message.chat.id,
-          text: text.trim().slice(0, 4000) || 'I could not come up with an answer. Please try asking another way.',
-        }
+        await rememberUserMessage(message.chat.id, message.message_id, question)
+        history = await getConversationHistory(message.chat.id)
       } catch (error) {
-        console.error('AI reply generation failed', error)
+        console.error('Telegram conversation memory read/write failed', error)
         payload = {
           chat_id: message.chat.id,
-          text: 'I hit a problem while preparing that answer. Please try again in a moment.',
+          text: 'I could not access conversation memory. Please check the bot’s Supabase setup and try again.',
+        }
+      }
+
+      if (history) {
+        try {
+          const openRouter = createOpenAI({
+            apiKey: openRouterKey,
+            baseURL: 'https://openrouter.ai/api/v1',
+            headers: { 'X-Title': 'Personal Assistant' },
+          })
+          const { text } = await generateText({
+            model: openRouter.chat(env?.OPENROUTER_MODEL?.trim() || 'openrouter/free'),
+            instructions: 'You are Personal Assistant, a helpful Telegram assistant. Answer the user directly in clear, concise language. Use earlier messages for context when relevant. Do not repeat their question as the answer. If you are unsure, say so.',
+            messages: history,
+            maxOutputTokens: 500,
+            abortSignal: AbortSignal.timeout(20000),
+          })
+
+          const answer = text.trim().slice(0, 4000) || 'I could not come up with an answer. Please try asking another way.'
+          try {
+            await rememberAssistantMessage(message.chat.id, message.message_id, answer)
+          } catch (error) {
+            console.error('Telegram assistant message could not be saved', error)
+          }
+
+          payload = {
+            chat_id: message.chat.id,
+            text: answer,
+          }
+        } catch (error) {
+          console.error('AI reply generation failed', error)
+          payload = {
+            chat_id: message.chat.id,
+            text: 'I hit a problem while preparing that answer. Please try again in a moment.',
+          }
         }
       }
     }

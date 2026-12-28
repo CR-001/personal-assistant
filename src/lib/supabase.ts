@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 
 let client: SupabaseClient | undefined
+let adminClient: SupabaseClient | undefined
 
 export function getSupabaseConfig(): { url: string; publishableKey: string } {
   const env = (globalThis as typeof globalThis & {
@@ -28,4 +29,26 @@ export function getSupabaseClient(): SupabaseClient {
   })
 
   return client
+}
+
+export function getSupabaseAdminClient(): SupabaseClient {
+  const env = (globalThis as typeof globalThis & {
+    process?: { env?: Record<string, string | undefined> }
+  }).process?.env
+  const url = env?.SUPABASE_URL
+  const secretKey = env?.SUPABASE_SECRET_KEY
+
+  if (!url || !secretKey) {
+    throw new Error('SUPABASE_URL and SUPABASE_SECRET_KEY must be configured')
+  }
+
+  adminClient ??= createClient(url, secretKey, {
+    auth: {
+      autoRefreshToken: false,
+      persistSession: false,
+      detectSessionInUrl: false,
+    },
+  })
+
+  return adminClient
 }
